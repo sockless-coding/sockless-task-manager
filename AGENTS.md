@@ -35,6 +35,12 @@ src/SocklessTaskManager/
                         (ProcessList.Show), and the page offers a link back to where they came from. A line in
                         the details pane opens the memory makeup page (ProcessMemoryMap: private data, DLLs, mapped files),
                         which takes the page's place until Esc, as the .NET runtime page does.
+      Guests/           what runs inside a VM's vmmem process (vmmemWSL for WSL 2), in its details pane: Docker
+                        Desktop's containers (engine API over \\.\pipe\docker_engine, one-shot stats) and each
+                        running WSL distribution's processes (wsl.exe --exec cat of /proc/*/stat). Polled every
+                        2 s only while the pane shows the VM; stopped distributions are never started. Docker
+                        is listed under vmmemWSL when the docker-desktop distribution runs, else under vmmem
+                        (its Hyper-V backend). The VM's own CPU is Core/Interop/VirtualMachineTime.
       Dotnet/           .NET processes: GC and runtime counters, heap-by-type snapshots (retained sizes, compared
                         with the one before), allocations and thrown exceptions, over the diagnostics IPC pipe and a
                         hand-written nettrace reader that keeps Native AOT green (TraceEvent relies on reflection).
@@ -175,7 +181,8 @@ src/SocklessTaskManager/
                         the asset names must match release.yml.
 ```
 
-A slice owns everything it needs: native calls, sensor, view model and view. Slices don't reference each other. Code moves into `Core/` only when a second slice needs it (PDH, `GetPerformanceInfo` and `NtQuerySystemInformation` with its process-list parser are there for that reason, as are `Accounts` (process token owners), `Elevation` and `Confirmation`, shared by Processes and Users, `AddressSpace`, shared by Processes and Memory, `EtwSession` (a real-time ETW session) with the kernel's process-start event, shared by Processes and Network, and `Privileges` (enable a token privilege), shared by Storage and Services, `CommandLine` (the program in a
+A slice owns everything it needs: native calls, sensor, view model and view. Slices don't reference each other. Code moves into `Core/` only when a second slice needs it (PDH, `GetPerformanceInfo` and `NtQuerySystemInformation` with its process-list parser are there for that reason, as are `Accounts` (process token owners), `Elevation`, `Confirmation` and `VirtualMachineTime` (a Hyper-V VM's CPU,
+which `SystemProcessInformation` books to the idle process, put on its vmmem process), shared by Processes and Users, `AddressSpace`, shared by Processes and Memory, `EtwSession` (a real-time ETW session) with the kernel's process-start event, shared by Processes and Network, and `Privileges` (enable a token privilege), shared by Storage and Services, `CommandLine` (the program in a
 registered command line), shared by Services, Autostart and Apps, `Com` (COM by vtable) and `SignatureChecker`, shared by
 Autostart and Drivers, `KernelModules`, shared by Memory and Drivers, `UninstallRegistry`, shared by Apps and Drivers, and `Backups` (.reg exports and the backups folders,
 opening Registry Editor at a key), shared by Autostart and Apps).

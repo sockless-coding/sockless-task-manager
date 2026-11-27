@@ -46,6 +46,7 @@ internal sealed partial class UsersSampler
         _previousTimestamp = timestamp;
 
         var processes = SystemProcesses.Read(ref _buffer);
+        VirtualMachineTime.Add(processes);
         var seen = new Dictionary<(int, long), Seen>(processes.Count);
         var readings = new List<UserProcess>(processes.Count);
         foreach (var p in processes)

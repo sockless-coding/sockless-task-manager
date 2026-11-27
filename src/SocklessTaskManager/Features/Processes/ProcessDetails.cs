@@ -5,6 +5,7 @@ using System.Windows.Input;
 using Avalonia.Media;
 using Sockless.TaskManager.Core;
 using Sockless.TaskManager.Features.Processes.Dotnet;
+using Sockless.TaskManager.Features.Processes.Guests;
 
 namespace Sockless.TaskManager.Features.Processes;
 
@@ -125,6 +126,7 @@ public sealed class ProcessDetails : ObservableObject
     private readonly Fact? _io;
     private ProcessFactsReading? _facts;
     private ManagedMemory? _managed;
+    private GuestActivity? _guests;
     private EndedProcess? _ended;
     private string? _parent;
     private ProcessKey? _parentKey;
@@ -160,6 +162,7 @@ public sealed class ProcessDetails : ObservableObject
         _commit = new Fact("Commit", string.Empty);
         _io = new Fact("I/O so far", string.Empty);
         _managed = new ManagedMemory(reading.Key.Id, reading.Name, () => owner.OpenManaged(this), owner.CloseManaged, owner.Copy);
+        _guests = GuestActivity.For(reading.Name);
 
         Update(reading);
         RebuildFacts();
@@ -224,6 +227,13 @@ public sealed class ProcessDetails : ObservableObject
     {
         get => _managed;
         private set => Set(ref _managed, value);
+    }
+
+    /// <summary>Docker's containers and WSL's processes, for a virtual machine's vmmem process.</summary>
+    public GuestActivity? Guests
+    {
+        get => _guests;
+        private set => Set(ref _guests, value);
     }
 
     /// <summary>Share of all logical processors, 0–100, since the process was selected.</summary>
@@ -422,13 +432,22 @@ public sealed class ProcessDetails : ObservableObject
         _managed?.Apply();
     }
 
-    /// <summary>Streams the .NET counters while the pane is on screen, so nothing runs in the process otherwise.</summary>
+    /// <summary>
+    /// Streams the .NET counters, and looks inside a VM, while the pane is on screen, so nothing
+    /// runs otherwise.
+    /// </summary>
     internal void Watch(bool watch)
     {
         if (watch && _isAlive)
+        {
             _managed?.Start();
+            _guests?.Start();
+        }
         else
+        {
             _managed?.Stop();
+            _guests?.Stop();
+        }
     }
 
     /// <summary>The process ended. The graphs freeze; <paramref name="ended"/> adds the exit, once it's known.</summary>
@@ -440,6 +459,8 @@ public sealed class ProcessDetails : ObservableObject
         IsEditingAffinity = false;
         _managed?.Stop();
         Managed = null;
+        _guests?.Stop();
+        Guests = null;
 
         if (ended is not null && !ReferenceEquals(ended, _ended))
             _ended = ended;

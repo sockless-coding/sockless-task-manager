@@ -76,6 +76,14 @@ public sealed partial class PdhQuery : IDisposable
 
     [LibraryImport("pdh.dll", EntryPoint = "PdhGetFormattedCounterArrayW")]
     internal static unsafe partial uint PdhGetFormattedCounterArray(nint counter, uint format, ref uint bufferSize, out uint itemCount, void* items);
+
+    // PDH_RAW_COUNTER_ITEM_W (x64): szName, then PDH_RAW_COUNTER { CStatus, TimeStamp, FirstValue, SecondValue, MultiCount }.
+    internal const int RawItemSize = 48;
+    internal const int RawItemStatus = 8;
+    internal const int RawItemFirstValue = 24;
+
+    [LibraryImport("pdh.dll", EntryPoint = "PdhGetRawCounterArrayW")]
+    internal static unsafe partial uint PdhGetRawCounterArray(nint counter, ref uint bufferSize, out uint itemCount, void* items);
 }
 
 /// <summary>A counter in a <see cref="PdhQuery"/>. Read after <see cref="PdhQuery.Collect"/>.</summary>
@@ -109,6 +117,45 @@ public sealed class PdhCounter
         var all = new Dictionary<string, double>();
         ReadInstances(all, includeInvalid: true);
         return all.Keys;
+    }
+
+    /// <summary>
+    /// Every instance's raw first value, uncooked: for a time counter (<c>% Processor Time</c>)
+    /// the 100 ns ticks used so far, for <c>ID Process</c> the id. Works after a single collect.
+    /// </summary>
+    public unsafe void ReadRawInstances(Dictionary<string, long> into)
+    {
+        into.Clear();
+
+        while (true)
+        {
+            var size = (uint)_buffer.Length;
+            uint count;
+            uint status;
+            fixed (byte* buffer = _buffer)
+            {
+                status = PdhQuery.PdhGetRawCounterArray(_handle, ref size, out count, buffer);
+                if (status == 0)
+                {
+                    for (var i = 0; i < count; i++)
+                    {
+                        var item = buffer + i * PdhQuery.RawItemSize;
+                        if (*(uint*)(item + PdhQuery.RawItemStatus) > 1)
+                            continue;
+
+                        var name = Marshal.PtrToStringUni(*(nint*)item) ?? string.Empty;
+                        into[name] = *(long*)(item + PdhQuery.RawItemFirstValue);
+                    }
+
+                    return;
+                }
+            }
+
+            if (status != PdhQuery.PdhMoreData)
+                return;
+
+            _buffer = new byte[Math.Max(size, (uint)_buffer.Length * 2)];
+        }
     }
 
     private unsafe void ReadInstances(Dictionary<string, double> into, bool includeInvalid)

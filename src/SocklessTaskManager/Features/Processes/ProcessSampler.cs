@@ -101,6 +101,7 @@ internal sealed class ProcessSampler
     public ProcessSnapshot Read()
     {
         var processes = SystemProcesses.Read(ref _buffer);
+        VirtualMachineTime.Add(processes);
         var now = Stopwatch.GetTimestamp();
         var elapsed = _previousTimestamp == 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(_previousTimestamp, now);
         _previousTimestamp = now;
