@@ -82,6 +82,21 @@ public sealed class PerformanceFeature : Feature, ISampled
                 Debug.WriteLine($"Applying {device.Id} failed: {ex}");
             }
         }
+
+        foreach (var device in Devices)
+        {
+            if (device is not ICombinedDevice combined)
+                continue;
+
+            try
+            {
+                combined.Combine(Devices);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Combining {device.Id} failed: {ex}");
+            }
+        }
     }
 
     private void Rescan()

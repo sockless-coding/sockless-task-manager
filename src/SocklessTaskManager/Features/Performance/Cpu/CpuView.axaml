@@ -36,6 +36,13 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </ctl:GraphFrame>
+
+        <ctl:GraphFrame Caption="Package power" Scale="{Binding Power.Scale, FallbackValue=''}" Height="110"
+                        IsVisible="{Binding HasPower}">
+          <ctl:HistoryGraph Series="{Binding Power.History, FallbackValue={x:Null}}"
+                            Maximum="{Binding Power.Maximum, FallbackValue=10}"
+                            GridDivisions="5" Stroke="{StaticResource SlSeries3}" />
+        </ctl:GraphFrame>
       </StackPanel>
     </Border>
 

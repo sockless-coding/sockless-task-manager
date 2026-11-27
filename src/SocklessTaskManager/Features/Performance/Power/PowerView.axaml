@@ -1,0 +1,58 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctl="using:Sockless.TaskManager.Controls"
+             xmlns:perf="using:Sockless.TaskManager.Features.Performance"
+             xmlns:power="using:Sockless.TaskManager.Features.Performance.Power"
+             x:Class="Sockless.TaskManager.Features.Performance.Power.PowerView"
+             x:DataType="power:PowerDevice">
+  <StackPanel>
+    <perf:DeviceHeader />
+
+    <Border Classes="card">
+      <StackPanel Spacing="12">
+        <ctl:GraphFrame Caption="Power over 60 seconds" Scale="{Binding Scale}" Height="240">
+          <ctl:HistoryGraph Series="{Binding Measured}" SecondarySeries="{Binding WholeSeries}"
+                            Maximum="{Binding Maximum}" GridDivisions="5"
+                            Stroke="{StaticResource SlSeries3}" SecondaryStroke="{StaticResource SlSeries2}" />
+        </ctl:GraphFrame>
+        <TextBlock Classes="caption" Text="{Binding Note}" TextWrapping="Wrap"
+                   IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      </StackPanel>
+    </Border>
+
+    <perf:ReadoutPanel />
+
+    <Border Classes="card" Margin="0,16,0,0">
+      <StackPanel Spacing="12">
+        <ctl:CapsText Classes="label" Value="Where it goes" />
+        <ctl:CompositionBar Height="20" Segments="{Binding Composition}"
+                            Background="{StaticResource SlChartPlot}" BorderBrush="{StaticResource SlBorder}" />
+        <ItemsControl ItemsSource="{Binding Parts}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="power:PowerPart">
+              <Grid ColumnDefinitions="*,180,80" ColumnSpacing="16" Margin="0,6">
+                <Grid ColumnDefinitions="Auto,*">
+                  <Border Width="10" Height="10" Margin="0,0,10,0" VerticalAlignment="Center"
+                          CornerRadius="{StaticResource SlRadiusXs}" Background="{Binding Series}" />
+                  <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="caption" Text="{Binding Note}" TextTrimming="CharacterEllipsis"
+                               IsVisible="{Binding HasNote}" />
+                  </StackPanel>
+                </Grid>
+                <Grid Grid.Column="1" ColumnDefinitions="*,36" ColumnSpacing="8">
+                  <ctl:ShareBar Height="6" VerticalAlignment="Center" Value="{Binding Share}" Fill="{Binding Series}"
+                                Background="{StaticResource SlRaised}" />
+                  <TextBlock Grid.Column="1" Classes="caption mono" Text="{Binding ShareText}"
+                             HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+                <TextBlock Grid.Column="2" Classes="mono" FontSize="{StaticResource SlTextSmall}" Text="{Binding WattsText}"
+                           HorizontalAlignment="Right" VerticalAlignment="Center" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </Border>
+  </StackPanel>
+</UserControl>

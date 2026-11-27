@@ -16,6 +16,7 @@ public sealed class CpuDevice : PerformanceDevice
     private readonly Readout _threads = new("Threads");
     private readonly Readout _handles = new("Handles");
     private readonly Readout _uptime = new("Up time");
+    private readonly Readout _power = new("Package power", "SlSeries3");
 
     public static IEnumerable<DeviceSlot> Scan()
     {
@@ -27,7 +28,10 @@ public sealed class CpuDevice : PerformanceDevice
         _info = CpuInfo.Read();
         _sensor = new CpuSensor(_info.BaseMhz);
         LogicalProcessors = [.. Enumerable.Range(0, _info.LogicalProcessors).Select(_ => new History())];
-        Readouts = [_utilization, _speed, _processes, _threads, _handles, _uptime];
+        Readouts = _sensor.HasPackagePower
+            ? [_utilization, _speed, _power, _processes, _threads, _handles, _uptime]
+            : [_utilization, _speed, _processes, _threads, _handles, _uptime];
+        Power = _sensor.HasPackagePower ? new PowerTrace(null) : null;
 
         Title = "CPU";
         Model = _info.Name;
@@ -51,6 +55,11 @@ public sealed class CpuDevice : PerformanceDevice
     public override History Sparkline => Utilization;
 
     public IReadOnlyList<History> LogicalProcessors { get; }
+
+    /// <summary>Package power, or null where the platform doesn't report it.</summary>
+    public PowerTrace? Power { get; }
+
+    public bool HasPower => Power is not null;
 
     public override IReadOnlyList<Readout> Readouts { get; }
 
@@ -78,6 +87,13 @@ public sealed class CpuDevice : PerformanceDevice
         _threads.Value = Format.Number(r.Threads);
         _handles.Value = Format.Number(r.Handles);
         _uptime.Value = Format.Uptime(r.Uptime);
+        Watts = r.PackageWatts;
+        if (Power is not null && r.PackageWatts is { } watts)
+        {
+            Power.Push(watts);
+            _power.Value = Power.Describe(watts);
+        }
+
         Summary = $"{Format.Percent(r.Utilization)}  {Format.Gigahertz(r.SpeedMhz)}";
     }
 

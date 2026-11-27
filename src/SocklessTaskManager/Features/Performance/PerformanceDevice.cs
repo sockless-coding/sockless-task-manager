@@ -19,6 +19,8 @@ public abstract class PerformanceDevice : ObservableObject, IDisposable
     private Control? _view;
     private IBrush? _accent;
     private double _sparklineMaximum = 100;
+    private double? _watts;
+    private static bool _powerReported;
 
     /// <summary>Stable across rescans; a device whose id disappears is removed.</summary>
     public required string Id { get; init; }
@@ -78,6 +80,28 @@ public abstract class PerformanceDevice : ObservableObject, IDisposable
 
     public Control View => _view ??= CreateView();
 
+    /// <summary>
+    /// Watts the device drew at the last <see cref="Apply"/>, or null where it isn't measured.
+    /// The Power device adds these up; setting one makes it appear.
+    /// </summary>
+    public double? Watts
+    {
+        get => _watts;
+        protected set
+        {
+            _watts = value;
+            if (value is not null)
+                PowerReported = true;
+        }
+    }
+
+    /// <summary>Some device has reported its power at least once. Read by the Power scanner.</summary>
+    internal static bool PowerReported
+    {
+        get => Volatile.Read(ref _powerReported);
+        private set => Volatile.Write(ref _powerReported, value);
+    }
+
     /// <summary>Read the hardware. Background thread; store the result, don't raise changes.</summary>
     public abstract void Sample();
 
@@ -92,6 +116,15 @@ public abstract class PerformanceDevice : ObservableObject, IDisposable
     public virtual void Dispose()
     {
     }
+}
+
+/// <summary>
+/// A device made from the others (the Power total). Called on the UI thread after every
+/// device's <see cref="PerformanceDevice.Apply"/>, so it sees this tick's values.
+/// </summary>
+public interface ICombinedDevice
+{
+    void Combine(IReadOnlyList<PerformanceDevice> devices);
 }
 
 /// <summary>A discovered device: its id, and how to create it if it's new.</summary>

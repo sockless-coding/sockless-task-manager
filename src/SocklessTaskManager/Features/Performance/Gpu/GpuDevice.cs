@@ -13,11 +13,25 @@ public sealed class GpuDevice : PerformanceDevice
 
     private readonly GpuAdapter _adapter;
     private readonly GpuSensor _sensor;
+    private readonly IReadOnlyList<Detail> _adapterDetails;
     private GpuReading? _reading;
+
+    // Sampling thread: the meter is opened, reopened and read there (see GpuPowerMeter.Open).
+    private GpuPowerMeter? _meter;
+    private volatile bool _reopen = true;
+    private bool _openedWithOptIn;
+    private bool _meterChanged;
+    private double? _watts;
+
+    private PowerTrace? _powerTrace;
+    private IReadOnlyList<Readout> _readouts;
+    private bool _offersPowerOptIn;
+    private string _powerNote = string.Empty;
 
     private readonly Readout _utilization = new("Utilization", "SlSeries1");
     private readonly Readout _dedicated = new("Dedicated GPU memory", "SlSeries4");
     private readonly Readout _shared = new("Shared GPU memory");
+    private readonly Readout _power = new("Power", "SlSeries3");
 
     public static IEnumerable<DeviceSlot> Scan() =>
         GpuAdapter.Enumerate().Select(adapter =>
@@ -30,7 +44,9 @@ public sealed class GpuDevice : PerformanceDevice
     {
         _adapter = adapter;
         _sensor = new GpuSensor(adapter.CounterLuid);
-        Readouts = [_utilization, _dedicated, _shared];
+        _readouts = [_utilization, _dedicated, _shared];
+        if (IsIntel)
+            GpuSettings.Changed += OnSettingsChanged;
 
         Engines =
         [
@@ -52,8 +68,11 @@ public sealed class GpuDevice : PerformanceDevice
         };
         if (adapter.DriverVersion.Length > 0)
             details.Add(new("Driver version", adapter.DriverVersion));
+        _adapterDetails = details;
         Details = details;
     }
+
+    private bool IsIntel => _adapter.VendorId == GpuPowerMeter.IntelVendorId;
 
     protected override string AccentKey => "SlSeries1";
 
@@ -67,14 +86,96 @@ public sealed class GpuDevice : PerformanceDevice
 
     public IReadOnlyList<GpuEngine> Engines { get; }
 
+    /// <summary>Board power, or null where the vendor's library doesn't report it.</summary>
+    public PowerTrace? Power
+    {
+        get => _powerTrace;
+        private set
+        {
+            if (Set(ref _powerTrace, value))
+                OnPropertyChanged(nameof(HasPower));
+        }
+    }
+
+    public bool HasPower => Power is not null;
+
+    /// <summary>An Intel GPU whose power needs the Level Zero opt-in.</summary>
+    public bool OffersPowerOptIn
+    {
+        get => _offersPowerOptIn;
+        private set => Set(ref _offersPowerOptIn, value);
+    }
+
+    /// <summary>The opt-in, shared by every Intel GPU.</summary>
+    public bool ReadIntelPower
+    {
+        get => GpuSettings.IntelPower;
+        set => GpuSettings.IntelPower = value;
+    }
+
+    /// <summary>Why the opt-in shows nothing, when it's on and still can't read power.</summary>
+    public string PowerNote
+    {
+        get => _powerNote;
+        private set
+        {
+            if (Set(ref _powerNote, value))
+                OnPropertyChanged(nameof(HasPowerNote));
+        }
+    }
+
+    public bool HasPowerNote => PowerNote.Length > 0;
+
     public override History Sparkline => Utilization;
 
-    public override IReadOnlyList<Readout> Readouts { get; }
+    public override IReadOnlyList<Readout> Readouts => _readouts;
 
-    public override void Sample() => _reading = _sensor.Read();
+    public override void Sample()
+    {
+        _reading = _sensor.Read();
+
+        if (_reopen || _meter?.IsStale == true)
+        {
+            _reopen = false;
+            _openedWithOptIn = GpuSettings.IntelPower;
+            _meter = GpuPowerMeter.Open(_adapter, _openedWithOptIn);
+            _meterChanged = true;
+        }
+
+        _watts = _meter?.Read();
+    }
+
+    /// <summary>UI thread: a new meter means a new trace, readouts and details.</summary>
+    private void ApplyMeter()
+    {
+        _meterChanged = false;
+        var meter = _meter;
+
+        Power = meter is null ? null : new PowerTrace(meter.LimitWatts);
+        _readouts = meter is null ? [_utilization, _dedicated, _shared] : [_utilization, _power, _dedicated, _shared];
+        _power.Value = "—";
+        OnPropertyChanged(nameof(Readouts));
+
+        Details = meter?.LimitWatts is { } limit
+            ? [.. _adapterDetails, new("Power limit", Format.Watts(limit))]
+            : _adapterDetails;
+
+        // Offered unless the driver reports power without Level Zero.
+        OffersPowerOptIn = IsIntel && (_openedWithOptIn || meter is null);
+        PowerNote = IsIntel && _openedWithOptIn && meter is null ? "This GPU's driver doesn't report power" : string.Empty;
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e)
+    {
+        _reopen = true;
+        OnPropertyChanged(nameof(ReadIntelPower));
+    }
 
     public override void Apply()
     {
+        if (_meterChanged)
+            ApplyMeter();
+
         if (_reading is not { } r)
             return;
 
@@ -86,6 +187,13 @@ public sealed class GpuDevice : PerformanceDevice
         _utilization.Value = Format.Percent(r.Utilization);
         _dedicated.Value = $"{Format.Bytes(r.DedicatedUsedBytes)} / {Format.Bytes(_adapter.DedicatedBytes)}";
         _shared.Value = $"{Format.Bytes(r.SharedUsedBytes)} / {Format.Bytes(_adapter.SharedBytes)}";
+        Watts = Power is null ? null : _watts;
+        if (Power is not null && _watts is { } watts)
+        {
+            Power.Push(watts);
+            _power.Value = Power.Describe(watts);
+        }
+
         Summary = Format.Percent(r.Utilization);
     }
 
@@ -112,7 +220,11 @@ public sealed class GpuDevice : PerformanceDevice
 
     protected override Control CreateView() => new GpuView { DataContext = this };
 
-    public override void Dispose() => _sensor.Dispose();
+    public override void Dispose()
+    {
+        GpuSettings.Changed -= OnSettingsChanged;
+        _sensor.Dispose();
+    }
 }
 
 /// <summary>One engine-type graph ("3D", "Copy"…) on the GPU page.</summary>

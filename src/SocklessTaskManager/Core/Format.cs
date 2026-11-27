@@ -59,6 +59,9 @@ public static class Format
 
     public static string Gigahertz(double megahertz) => $"{(megahertz / 1000).ToString("F2", Culture)} GHz";
 
+    /// <summary>Power: 4.2 W below ten watts, 35 W above.</summary>
+    public static string Watts(double watts) => $"{watts.ToString(watts < 10 ? "F1" : "F0", Culture)} W";
+
     public static string Milliseconds(double ms) => $"{ms.ToString(ms < 10 ? "F1" : "F0", Culture)} ms";
 
     public static string Number(long value) => value.ToString("N0", Culture);

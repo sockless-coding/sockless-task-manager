@@ -10,12 +10,15 @@ internal sealed record CpuReading(
     uint Processes,
     uint Threads,
     uint Handles,
-    TimeSpan Uptime);
+    TimeSpan Uptime,
+    double? PackageWatts);
 
 /// <summary>
 /// Reads utilisation the way Task Manager does: "% Processor Utility" (frequency-aware,
 /// so it matches Task Manager's number) and "% Processor Performance" for the live speed.
 /// Falls back to "% Processor Time" on systems without the utility counter.
+/// Package power comes from the Energy Meter counters, which Windows fills from the CPU's own
+/// energy registers (RAPL on Intel and AMD) where the platform exposes them; no driver needed.
 /// </summary>
 internal sealed class CpuSensor : IDisposable
 {
@@ -23,6 +26,7 @@ internal sealed class CpuSensor : IDisposable
     private readonly PdhCounter? _total;
     private readonly PdhCounter? _perProcessor;
     private readonly PdhCounter? _performance;
+    private readonly PdhCounter? _energy;
     private readonly Dictionary<string, double> _instances = [];
     private readonly double _baseMhz;
 
@@ -34,8 +38,22 @@ internal sealed class CpuSensor : IDisposable
         _perProcessor = _query.TryAdd(@"\Processor Information(*)\% Processor Utility")
                         ?? _query.TryAdd(@"\Processor Information(*)\% Processor Time");
         _performance = _query.TryAdd(@"\Processor Information(_Total)\% Processor Performance");
+        _energy = _query.TryAdd(@"\Energy Meter(*)\Power");
         _query.Collect();
+
+        // Only the package meters ("RAPL_Package0_PKG", one per socket) count: the core meters are
+        // part of them, and "_Total" isn't filled on every machine.
+        // Power is a rate with no formatted value until a second collect; raw values name the
+        // instances straight away.
+        var raw = new Dictionary<string, long>();
+        _energy?.ReadRawInstances(raw);
+        HasPackagePower = raw.Keys.Any(IsPackage);
+        if (!HasPackagePower)
+            _energy = null;
     }
+
+    /// <summary>True when this machine reports the CPU package's power draw.</summary>
+    public bool HasPackagePower { get; }
 
     public CpuReading Read()
     {
@@ -54,6 +72,15 @@ internal sealed class CpuSensor : IDisposable
                 .ToArray();
         }
 
+        double? packageWatts = null;
+        if (_energy is not null)
+        {
+            _energy.ReadInstances(_instances);
+            var milliwatts = _instances.Where(i => IsPackage(i.Key)).Sum(i => i.Value);
+            if (_instances.Keys.Any(IsPackage))
+                packageWatts = milliwatts / 1000;
+        }
+
         var performance = _performance?.Value;
         var system = SystemPerformance.Read();
 
@@ -64,8 +91,11 @@ internal sealed class CpuSensor : IDisposable
             system.ProcessCount,
             system.ThreadCount,
             system.HandleCount,
-            TimeSpan.FromMilliseconds(Environment.TickCount64));
+            TimeSpan.FromMilliseconds(Environment.TickCount64),
+            packageWatts);
     }
+
+    private static bool IsPackage(string instance) => instance.EndsWith("_PKG", StringComparison.OrdinalIgnoreCase);
 
     private static (int Group, int Index) ParseInstance(string name)
     {

@@ -10,6 +10,15 @@
 
     <Border Classes="card">
       <StackPanel Spacing="20">
+        <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right"
+                    IsVisible="{Binding OffersPowerOptIn}">
+          <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding PowerNote}"
+                     IsVisible="{Binding HasPowerNote}" />
+          <ToggleButton Theme="{StaticResource SoftToggle}" IsChecked="{Binding ReadIntelPower}"
+                        Content="Read power"
+                        ToolTip.Tip="Loads Intel's Level Zero runtime to read the GPU's power. It uses about 115 MB of memory, which stays in use until the app closes." />
+        </StackPanel>
+
         <!-- Engine types, each with its live value as the scale label. -->
         <ItemsControl ItemsSource="{Binding Engines}">
           <ItemsControl.ItemsPanel>
@@ -29,6 +38,13 @@
         <ctl:GraphFrame Caption="Dedicated GPU memory usage" Scale="{Binding DedicatedScale}" Height="110">
           <ctl:HistoryGraph Series="{Binding DedicatedMemory}" Maximum="{Binding DedicatedMaximum}"
                             GridDivisions="5" Stroke="{StaticResource SlSeries4}" />
+        </ctl:GraphFrame>
+
+        <ctl:GraphFrame Caption="Power" Scale="{Binding Power.Scale, FallbackValue=''}" Height="110"
+                        IsVisible="{Binding HasPower}">
+          <ctl:HistoryGraph Series="{Binding Power.History, FallbackValue={x:Null}}"
+                            Maximum="{Binding Power.Maximum, FallbackValue=10}"
+                            GridDivisions="5" Stroke="{StaticResource SlSeries3}" />
         </ctl:GraphFrame>
       </StackPanel>
     </Border>

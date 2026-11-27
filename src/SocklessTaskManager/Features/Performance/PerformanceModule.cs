@@ -4,6 +4,7 @@ using Sockless.TaskManager.Features.Performance.Disk;
 using Sockless.TaskManager.Features.Performance.Gpu;
 using Sockless.TaskManager.Features.Performance.Memory;
 using Sockless.TaskManager.Features.Performance.Network;
+using Sockless.TaskManager.Features.Performance.Power;
 
 namespace Sockless.TaskManager.Features.Performance;
 
@@ -21,5 +22,6 @@ public static class PerformanceModule
         DiskDevice.Scan,
         NetworkDevice.Scan,
         GpuDevice.Scan,
+        PowerDevice.Scan, // Adds up the others' Watts; appears once one reports them.
     ]);
 }

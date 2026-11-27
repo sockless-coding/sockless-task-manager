@@ -55,6 +55,16 @@ src/SocklessTaskManager/
     Performance/        a top-level feature (one sidebar entry)
       PerformanceModule.cs   the list of device scanners for this feature
       Cpu/ Memory/ Disk/ Network/ Gpu/   one sub-slice per device kind
+      PowerTrace.cs          a device's watts over time. CPU package power is PDH's Energy Meter (RAPL, where
+                             the platform exposes it); GPU watts come from the vendor's library (Gpu/GpuPower.cs:
+                             NVML matched by PCI bus, Intel's ControlLib by LUID), opened and read on the
+                             sampling thread only. Arc needs ControlLib opened with Level Zero for power, which
+                             costs ~115 MB, so it's opt-in ("Read power", gpu.ini) and opened once: closing
+                             ControlLib leaks most of that, so it's never reopened or closed.
+      Power/                 the total: devices set PerformanceDevice.Watts and PowerDevice (an ICombinedDevice,
+                             combined after every Apply) adds them up as "Measured parts". "Whole computer" only
+                             comes from a power meter (PDH Power Meter) or the battery while unplugged; never
+                             call the parts' sum the computer's. It appears once any device reports watts.
     Memory/             a top-level feature: drill-down of physical memory (BreakdownTree.cs maps paths to levels).
                         Processes are listed by share of memory; opening one shows it on the Processes page.
     Users/              a top-level feature: signed-in sessions (WTS, Sessions.cs) with their processes' CPU and

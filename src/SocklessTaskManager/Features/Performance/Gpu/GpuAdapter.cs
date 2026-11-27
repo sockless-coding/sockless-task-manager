@@ -12,6 +12,7 @@ internal sealed partial record GpuAdapter(
     string Name,
     uint LuidLow,
     int LuidHigh,
+    uint VendorId,
     ulong DedicatedBytes,
     ulong SharedBytes,
     string DriverVersion)
@@ -59,6 +60,7 @@ internal sealed partial record GpuAdapter(
                         new string(desc.Description).TrimEnd('\0').Trim(),
                         desc.LuidLow,
                         desc.LuidHigh,
+                        desc.VendorId,
                         desc.DedicatedVideoMemory,
                         desc.SharedSystemMemory,
                         ReadDriverVersion(luid)));
@@ -75,6 +77,32 @@ internal sealed partial record GpuAdapter(
         }
 
         return adapters;
+    }
+
+    /// <summary>The adapter's PCI bus and device number from the kernel graphics driver, if it has one.</summary>
+    public unsafe (uint Bus, uint Device)? PciAddress()
+    {
+        var open = new OpenAdapterFromLuid { LuidLow = LuidLow, LuidHigh = LuidHigh };
+        if (D3DKMTOpenAdapterFromLuid(&open) != 0)
+            return null;
+
+        try
+        {
+            AdapterAddress address;
+            var query = new QueryAdapterInfo
+            {
+                Adapter = open.Adapter,
+                Type = KmtQueryAdapterAddress,
+                PrivateDriverData = &address,
+                PrivateDriverDataSize = (uint)sizeof(AdapterAddress),
+            };
+            return D3DKMTQueryAdapterInfo(&query) == 0 ? (address.Bus, address.Device) : null;
+        }
+        finally
+        {
+            var close = open.Adapter;
+            D3DKMTCloseAdapter(&close);
+        }
     }
 
     /// <summary>DirectX keeps one key per adapter with its LUID and a packed driver version.</summary>
@@ -115,6 +143,42 @@ internal sealed partial record GpuAdapter(
         public int LuidHigh;
         public uint Flags;
     }
+
+    private const int KmtQueryAdapterAddress = 6; // KMTQAITYPE_ADAPTERADDRESS
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct OpenAdapterFromLuid
+    {
+        public uint LuidLow;
+        public int LuidHigh;
+        public uint Adapter;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct QueryAdapterInfo
+    {
+        public uint Adapter;
+        public int Type;
+        public void* PrivateDriverData;
+        public uint PrivateDriverDataSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AdapterAddress
+    {
+        public uint Bus;
+        public uint Device;
+        public uint Function;
+    }
+
+    [LibraryImport("gdi32.dll")]
+    private static unsafe partial int D3DKMTOpenAdapterFromLuid(OpenAdapterFromLuid* open);
+
+    [LibraryImport("gdi32.dll")]
+    private static unsafe partial int D3DKMTQueryAdapterInfo(QueryAdapterInfo* query);
+
+    [LibraryImport("gdi32.dll")]
+    private static unsafe partial int D3DKMTCloseAdapter(uint* adapter);
 
     [LibraryImport("dxgi.dll")]
     private static unsafe partial int CreateDXGIFactory1(Guid* riid, out nint factory);
