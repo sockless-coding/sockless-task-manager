@@ -18,6 +18,7 @@ internal readonly record struct ProcessKey(int Id, long CreateTime);
 /// <param name="CommandLine">Only read while something shows it (<see cref="ProcessSampler.WantsCommandLine"/>).</param>
 /// <param name="Description">Only read while something shows it (<see cref="ProcessSampler.WantsDescription"/>).</param>
 /// <param name="IsDotnet">Has a .NET diagnostics port: a .NET (Core) runtime with diagnostics on.</param>
+/// <param name="Power">Estimated watts of CPU power (<see cref="ProcessSampler.EstimatePower"/>), only while something shows it.</param>
 internal sealed record ProcessReading(
     ProcessKey Key,
     ProcessKey? Parent,
@@ -38,7 +39,8 @@ internal sealed record ProcessReading(
     int ParentId,
     string? CommandLine,
     string? Description,
-    bool IsDotnet);
+    bool IsDotnet,
+    double? Power = null);
 
 /// <summary>One sampling pass. Built on the sampling thread, then only read.</summary>
 internal sealed class ProcessSnapshot
@@ -97,6 +99,12 @@ internal sealed class ProcessSampler
 
     /// <summary>Set from the UI thread when a column or filter shows file descriptions.</summary>
     public volatile bool WantsDescription;
+
+    /// <summary>Set from the UI thread when a column shows estimated power.</summary>
+    public volatile bool WantsPower;
+
+    private PackagePower? _package;
+    private readonly IdleFloor _idleFloor = new();
 
     public ProcessSnapshot Read()
     {
@@ -190,7 +198,38 @@ internal sealed class ProcessSampler
         }
 
         _previous = current;
+        if (WantsPower)
+            EstimatePower(readings);
+
         return new ProcessSnapshot(readings, threads, capacity > 0);
+    }
+
+    /// <summary>
+    /// Each process's share of the CPU package's power: what the package draws above idle, shared
+    /// out by CPU time. An estimate: a core at the same load draws more at a higher clock, and
+    /// vector work more than integer work, which CPU time can't tell apart. Idle is the lowest
+    /// draw seen in the last few minutes; its power is the computer's, not any process's.
+    /// </summary>
+    private void EstimatePower(List<ProcessReading> readings)
+    {
+        _package ??= new PackagePower();
+        if (_package.Read() is not { } watts)
+            return;
+
+        var above = Math.Max(watts - _idleFloor.Update(watts), 0);
+        var busy = 0d;
+        foreach (var reading in readings)
+        {
+            if (reading.Key.Id != 0) // The idle process's time is the absence of work.
+                busy += reading.Cpu;
+        }
+
+        for (var i = 0; i < readings.Count; i++)
+        {
+            var reading = readings[i];
+            var share = busy > 0 && reading.Key.Id != 0 ? reading.Cpu / busy : 0;
+            readings[i] = reading with { Power = above * share };
+        }
     }
 
     /// <summary>Path and owner, from one handle.</summary>
@@ -231,6 +270,31 @@ internal sealed class ProcessSampler
     }
 
     private readonly record struct Counters(long CpuTime, ulong IoBytes);
+
+    /// <summary>
+    /// The lowest package power over the last few minutes, as one minimum per minute: low enough
+    /// to be idle, recent enough to follow a change of power plan or clock.
+    /// </summary>
+    private sealed class IdleFloor
+    {
+        private const int Minutes = 5;
+        private readonly double[] _minimums = [.. Enumerable.Repeat(double.MaxValue, Minutes)];
+        private long _minute = -1;
+
+        public double Update(double watts)
+        {
+            var minute = Environment.TickCount64 / 60_000;
+            if (minute != _minute)
+            {
+                _minute = minute;
+                _minimums[minute % Minutes] = double.MaxValue;
+            }
+
+            ref var slot = ref _minimums[minute % Minutes];
+            slot = Math.Min(slot, watts);
+            return _minimums.Min();
+        }
+    }
 
     /// <summary>What is looked up about a process rather than sampled, kept for its lifetime.</summary>
     private sealed class Extra

@@ -13,12 +13,15 @@ internal sealed partial record GpuAdapter(
     uint LuidLow,
     int LuidHigh,
     uint VendorId,
+    uint DeviceId,
     ulong DedicatedBytes,
     ulong SharedBytes,
     string DriverVersion)
 {
     private const int DxgiAdapterFlagSoftware = 2;
     private const uint MicrosoftVendorId = 0x1414;
+
+    public long Luid => ((long)LuidHigh << 32) | LuidLow;
 
     /// <summary>The LUID as it appears in counter instance names: luid_0x00000000_0x0000D1F2.</summary>
     public string CounterLuid => $"luid_0x{LuidHigh:X8}_0x{LuidLow:X8}";
@@ -61,6 +64,7 @@ internal sealed partial record GpuAdapter(
                         desc.LuidLow,
                         desc.LuidHigh,
                         desc.VendorId,
+                        desc.DeviceId,
                         desc.DedicatedVideoMemory,
                         desc.SharedSystemMemory,
                         ReadDriverVersion(luid)));

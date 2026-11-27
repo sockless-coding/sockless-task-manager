@@ -12,6 +12,7 @@ internal enum ProcessColumn
     Id,
     User,
     Cpu,
+    Power,
     Memory,
     Io,
     Threads,
@@ -88,6 +89,13 @@ public sealed class TableColumn : ObservableObject
     internal bool SortsByNumber => Kind != ColumnKind.Text;
 
     public string Title { get; }
+
+    /// <summary>What the column means, where its title can't say it all.</summary>
+    public string? HeaderTip => Column switch
+    {
+        ProcessColumn.Power => "An estimate: the CPU's power above idle, shared out by CPU time. GPU, memory and drives aren't counted. Shown where Windows reports the CPU's power.",
+        _ => null,
+    };
 
     /// <summary>Fixed width in pixels; the Name column takes what's left.</summary>
     public double Width { get; }
@@ -202,6 +210,7 @@ public sealed class TableColumn : ObservableObject
     {
         ProcessColumn.Id => p.Key.Id,
         ProcessColumn.Cpu => p.Cpu,
+        ProcessColumn.Power => p.Power ?? 0,
         ProcessColumn.Memory => p.Memory,
         ProcessColumn.Io => p.IoRate,
         ProcessColumn.Threads => p.Threads,
@@ -221,6 +230,7 @@ public sealed class TableColumn : ObservableObject
         ProcessColumn.Id => p.Key.Id.ToString(CultureInfo.CurrentCulture),
         ProcessColumn.User => p.User ?? UnknownUser,
         ProcessColumn.Cpu => ProcessRow.CpuPercent(p.Cpu),
+        ProcessColumn.Power => ProcessRow.PowerWatts(p.Power),
         ProcessColumn.Memory => Format.Bytes(p.Memory),
         ProcessColumn.Io => Format.BytesPerSecond(p.IoRate),
         ProcessColumn.Threads => Format.Number(p.Threads),

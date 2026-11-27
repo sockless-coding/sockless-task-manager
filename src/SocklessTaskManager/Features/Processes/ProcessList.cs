@@ -85,12 +85,14 @@ public sealed class ProcessList : ObservableObject, IDisposable
 
         NameColumn = Column(ProcessColumn.Name, "Name", 0, ColumnKind.Text, true);
         var cpu = Column(ProcessColumn.Cpu, "CPU", 64, ColumnKind.Percent, true, "e.g. > 1");
+        var power = Column(ProcessColumn.Power, "CPU power", 80, ColumnKind.Count, false, "e.g. > 1");
         _columns =
         [
             NameColumn,
             Column(ProcessColumn.Id, "PID", 64, ColumnKind.Id, true, "e.g. 1234"),
             Column(ProcessColumn.User, "User", 120, ColumnKind.Text, true),
             cpu,
+            power,
             Column(ProcessColumn.Memory, "Memory", 88, ColumnKind.Bytes, true, "e.g. > 100 MB"),
             Column(ProcessColumn.Io, "I/O", 88, ColumnKind.BytesPerSecond, true, "e.g. > 1 MB/s"),
             Column(ProcessColumn.Threads, "Threads", 64, ColumnKind.Count, false),
@@ -1176,6 +1178,7 @@ public sealed class ProcessList : ObservableObject, IDisposable
         // Command lines and descriptions cost a lookup per process: only gather them while shown.
         _sampler.WantsCommandLine = VisibleColumns.Any(c => c.Column == ProcessColumn.CommandLine);
         _sampler.WantsDescription = VisibleColumns.Any(c => c.Column == ProcessColumn.Description);
+        _sampler.WantsPower = VisibleColumns.Any(c => c.Column == ProcessColumn.Power);
         OnPropertyChanged(nameof(TableMinWidth));
     }
 

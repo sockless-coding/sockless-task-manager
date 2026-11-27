@@ -30,7 +30,9 @@ src/SocklessTaskManager/
   Features/
     Processes/          a top-level feature: process list and tree, search, filters, followed processes,
                         details and actions (end, suspend, priority, affinity, full or heap dump file), ended processes (ETW when elevated),
-                        a column chooser and column filters (TableColumn.cs, ColumnFilter.cs). Home of a process's details:
+                        a column chooser and column filters (TableColumn.cs, ColumnFilter.cs). "CPU power" estimates each
+                        process's share of the CPU package's power above idle by CPU time (ProcessSampler.EstimatePower,
+                        Core/Interop/PackagePower), read only while the column is shown. Home of a process's details:
                         other pages open a process (or a user's processes) here with a ProcessQuery through the Navigator
                         (ProcessList.Show), and the page offers a link back to where they came from. A line in
                         the details pane opens the memory makeup page (ProcessMemoryMap: private data, DLLs, mapped files),
@@ -57,7 +59,9 @@ src/SocklessTaskManager/
       Cpu/ Memory/ Disk/ Network/ Gpu/   one sub-slice per device kind
       PowerTrace.cs          a device's watts over time. CPU package power is PDH's Energy Meter (RAPL, where
                              the platform exposes it); GPU watts come from the vendor's library (Gpu/GpuPower.cs:
-                             NVML matched by PCI bus, Intel's ControlLib by LUID), opened and read on the
+                             NVML matched by PCI bus, Intel's ControlLib by LUID, AMD's ADLX by PCI device id,
+                             discrete only: an integrated GPU's power is in the CPU package's, and AMD's iGPU
+                             reading is the whole processor's), opened and read on the
                              sampling thread only. Arc needs ControlLib opened with Level Zero for power, which
                              costs ~115 MB, so it's opt-in ("Read power", gpu.ini) and opened once: closing
                              ControlLib leaks most of that, so it's never reopened or closed.
@@ -192,7 +196,7 @@ src/SocklessTaskManager/
 ```
 
 A slice owns everything it needs: native calls, sensor, view model and view. Slices don't reference each other. Code moves into `Core/` only when a second slice needs it (PDH, `GetPerformanceInfo` and `NtQuerySystemInformation` with its process-list parser are there for that reason, as are `Accounts` (process token owners), `Elevation`, `Confirmation` and `VirtualMachineTime` (a Hyper-V VM's CPU,
-which `SystemProcessInformation` books to the idle process, put on its vmmem process), shared by Processes and Users, `AddressSpace`, shared by Processes and Memory, `EtwSession` (a real-time ETW session) with the kernel's process-start event, shared by Processes and Network, and `Privileges` (enable a token privilege), shared by Storage and Services, `CommandLine` (the program in a
+which `SystemProcessInformation` books to the idle process, put on its vmmem process), shared by Processes and Users, `AddressSpace`, shared by Processes and Memory, `PackagePower` (the CPU package's watts), shared by Processes and Performance, `EtwSession` (a real-time ETW session) with the kernel's process-start event, shared by Processes and Network, and `Privileges` (enable a token privilege), shared by Storage and Services, `CommandLine` (the program in a
 registered command line), shared by Services, Autostart and Apps, `Com` (COM by vtable) and `SignatureChecker`, shared by
 Autostart and Drivers, `KernelModules`, shared by Memory and Drivers, `UninstallRegistry`, shared by Apps and Drivers, and `Backups` (.reg exports and the backups folders,
 opening Registry Editor at a key), shared by Autostart and Apps).

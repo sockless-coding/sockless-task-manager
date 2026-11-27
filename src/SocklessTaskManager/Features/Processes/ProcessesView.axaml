@@ -20,7 +20,8 @@
     <!-- Column title, plus a direction chevron on the sort column. -->
     <DataTemplate x:Key="SortHeaderTemplate" x:DataType="proc:TableColumn">
       <Button Theme="{StaticResource SortHeader}" Classes.active="{Binding IsActive}"
-              Command="{Binding SortCommand}" AutomationProperties.Name="{Binding AccessibleName}">
+              Command="{Binding SortCommand}" AutomationProperties.Name="{Binding AccessibleName}"
+              ToolTip.Tip="{Binding HeaderTip}">
         <StackPanel Orientation="Horizontal" Spacing="4">
           <TextBlock Text="{Binding Title}" />
           <ctl:Icon Width="12" Height="12" VerticalAlignment="Center" Data="{Binding Glyph}" IsVisible="{Binding IsActive}" />

@@ -271,4 +271,12 @@ public sealed class ProcessRow : ObservableObject
     /// <summary>One decimal, like Task Manager's process list; idle reads as a plain 0%.</summary>
     internal static string CpuPercent(double value) =>
         value < 0.05 ? "0%" : $"{value.ToString("F1", CultureInfo.CurrentCulture)}%";
+
+    /// <summary>Estimated watts with one decimal below ten; nothing to share out reads as a plain 0 W.</summary>
+    internal static string PowerWatts(double? watts) => watts switch
+    {
+        null => "—",
+        < 0.05 => "0 W",
+        { } w => Format.Watts(w),
+    };
 }

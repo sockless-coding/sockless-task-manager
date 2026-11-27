@@ -9,7 +9,7 @@ The **Processes** page lists every running process with its PID, user, CPU, memo
 - **List** or **Tree**: one sorted list, or each process under the process that started it, with collapsible branches.
 - **Search** by name, path or PID (Ctrl+F; Esc clears). In the tree, a match's ancestors stay visible in quieter text so you can see what started it.
 - **Filters**: only followed processes, or only processes in your own Windows session (hides services and system processes).
-- **Columns**: add threads, handles, working set, commit, priority, session, start time, file description, path or command line from the Columns button or by right-clicking the column titles. The choice and the sort are remembered. When they don't fit, the table scrolls sideways. Without elevation the User column only names your own processes.
+- **Columns**: add CPU power, threads, handles, working set, commit, priority, session, start time, file description, path or command line from the Columns button or by right-clicking the column titles. The choice and the sort are remembered. When they don't fit, the table scrolls sideways. Without elevation the User column only names your own processes. CPU power is an estimate: the CPU's power above idle, shared out by CPU time, where Windows reports the CPU's power (GPU, memory and drives aren't counted).
 - **Column filters** (the funnel): a filter box under each column. Text: `chrome`, `=SYSTEM`, `!svchost`, `chrome|edge`. Numbers: `> 5`, `<= 2`, `10-50`; memory and I/O take units (`> 100 MB`, `> 1 MB/s`, MB if none). Turning the filter row off clears them.
 - **Sort** by any column; the order holds for a few seconds at a time so rows don't jump under the pointer.
 - **Follow** a process with the star: it gets a card below the table with a minute of CPU and memory history. Cards keep recording while you're on other pages, and show "Exited" when the process ends.
@@ -21,11 +21,12 @@ The **Performance** page shows live graphs and figures for each device, the way 
 
 | Device | Graphs | Figures |
 |---|---|---|
-| CPU | Overall utilisation, or one graph per logical processor | Utilisation, speed, processes, threads, handles, up time; base speed, sockets, cores, caches, virtualisation |
+| CPU | Overall utilisation, or one graph per logical processor; package power where Windows reports it | Utilisation, speed, package power, processes, threads, handles, up time; base speed, sockets, cores, caches, virtualisation |
 | Memory | Memory in use | In use, available, committed, cached, paged and non-paged pool; speed, slots, form factor, hardware reserved |
 | Disk (each) | Active time, read/write transfer rate | Response time, read and write speed; capacity, type (SSD/HDD, NVMe/SATA/USB), system disk |
 | Network (each adapter) | Receive/send throughput | Rates; link speed, connection type, IPv4/IPv6 addresses |
-| GPU (each) | 3D, Copy, Video Encode, Video Decode engines; dedicated memory | Utilisation, dedicated and shared memory; driver version |
+| GPU (each) | 3D, Copy, Video Encode, Video Decode engines; dedicated memory; power for discrete cards (NVIDIA, AMD, and Intel Arc with "Read power" on, which costs about 115 MB; integrated graphics are part of the CPU's power) | Utilisation, power, dedicated and shared memory; driver version, power limit |
+| Power | Measured parts, and the whole computer where a battery (unplugged) or power meter measures it | Measured parts, whole computer, not measured, battery state; a breakdown by device |
 
 Data is sampled once a second. Pause from the top bar. Disks and adapters that are plugged in or removed appear and disappear within a few seconds.
 

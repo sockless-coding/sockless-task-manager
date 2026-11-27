@@ -4,12 +4,15 @@ namespace Sockless.TaskManager.Features.Performance.Gpu;
 
 /// <summary>
 /// A GPU's power draw, read through its vendor's library. Windows itself only reports power as
-/// a share of the maximum, so watts need NVML (NVIDIA) or the Intel Graphics Control Library,
-/// both installed with the driver. AMD's ADLX isn't wired up yet.
+/// a share of the maximum, so watts need NVML (NVIDIA), the Intel Graphics Control Library or
+/// AMD's ADLX, all installed with the driver. Integrated graphics get no meter: their power is
+/// part of the CPU package's (AMD's reading is the whole processor's), so counting it would
+/// count it twice.
 /// </summary>
 internal abstract class GpuPowerMeter
 {
     private const uint NvidiaVendorId = 0x10DE;
+    private const uint AmdVendorId = 0x1002;
     public const uint IntelVendorId = 0x8086;
 
     /// <summary>Board power limit, when the driver says.</summary>
@@ -34,6 +37,7 @@ internal abstract class GpuPowerMeter
             {
                 NvidiaVendorId => NvidiaPowerMeter.Find(adapter),
                 IntelVendorId => IntelPowerMeter.Find(adapter, intelLevelZero),
+                AmdVendorId => AmdPowerMeter.Find(adapter),
                 _ => null,
             };
         }
@@ -155,6 +159,8 @@ internal sealed unsafe partial class IntelPowerMeter : GpuPowerMeter
     private const int PropertiesSize = 320;        // ctl_device_adapter_properties_t, CTL_MAX_RESERVED_SIZE 108
     private const int PropertiesDeviceId = 8;
     private const int PropertiesDeviceIdSize = 16;
+    private const int PropertiesAdapterFlags = 188; // graphics_adapter_properties
+    private const uint AdapterIntegrated = 1;     // CTL_ADAPTER_PROPERTIES_FLAG_INTEGRATED
 
     private const uint InitUseLevelZero = 1; // CTL_INIT_FLAG_USE_LEVEL_ZERO
 
@@ -208,8 +214,11 @@ internal sealed unsafe partial class IntelPowerMeter : GpuPowerMeter
 
         for (var i = 0; i < count; i++)
         {
-            if (!HasLuid(devices[i], adapter))
+            if (Properties(devices[i]) is not { } properties || properties.Luid != adapter.Luid)
                 continue;
+
+            if (properties.IsIntegrated)
+                return null;
 
             uint domains = 0;
             if (CtlEnumPowerDomains(devices[i], &domains, null) != 0 || domains == 0)
@@ -259,7 +268,8 @@ internal sealed unsafe partial class IntelPowerMeter : GpuPowerMeter
         return CtlInit(args, &api) == 0 ? api : 0;
     }
 
-    private static bool HasLuid(nint device, GpuAdapter adapter)
+    /// <summary>The adapter's LUID and whether it's integrated graphics.</summary>
+    private static (long Luid, bool IsIntegrated)? Properties(nint device)
     {
         var properties = stackalloc byte[PropertiesSize];
         new Span<byte>(properties, PropertiesSize).Clear();
@@ -269,8 +279,11 @@ internal sealed unsafe partial class IntelPowerMeter : GpuPowerMeter
         *(long**)(properties + PropertiesDeviceId) = &luid;
         *(uint*)(properties + PropertiesDeviceIdSize) = sizeof(long);
 
-        return CtlGetDeviceProperties(device, properties) == 0
-               && luid == (((long)adapter.LuidHigh << 32) | adapter.LuidLow);
+        if (CtlGetDeviceProperties(device, properties) != 0)
+            return null;
+
+        var flags = *(uint*)(properties + PropertiesAdapterFlags);
+        return (luid, (flags & AdapterIntegrated) != 0);
     }
 
     // ctl_power_energy_counter_t: energy in microjoules, timestamp in microseconds.
@@ -306,4 +319,178 @@ internal sealed unsafe partial class IntelPowerMeter : GpuPowerMeter
     [LibraryImport("ControlLib.dll", EntryPoint = "ctlPowerGetEnergyCounter")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial int CtlPowerGetEnergyCounter(nint domain, EnergyCounter* counter);
+}
+
+/// <summary>
+/// AMD's ADLX: total board power where the card reports it, else GPU power. Discrete cards
+/// only (see <see cref="GpuPowerMeter"/>), matched by PCI device id, since ADLX doesn't give
+/// the LUID; two cards of the same model can't be told apart and get no meter. ADLX is started
+/// once and kept (about 6 MB; terminating it doesn't hand that back). Its interfaces are called
+/// by vtable slot, from the C declarations in the SDK's ISystem.h and IPerformanceMonitoring.h.
+/// </summary>
+internal sealed unsafe partial class AmdPowerMeter : GpuPowerMeter
+{
+    private const int GpuTypeDiscrete = 2; // GPUTYPE_DISCRETE
+
+    // IADLXSystem (no IADLXInterface base).
+    private const int SystemGetGpus = 1;
+    private const int SystemGetPerformanceMonitoring = 9;
+
+    // IADLXInterface: Acquire 0, Release 1, QueryInterface 2.
+    private const int Release = 1;
+
+    // IADLXGPUList.
+    private const int ListSize = 3;
+    private const int ListAtGpu = 11; // At_GPUList
+
+    // IADLXGPU.
+    private const int GpuType = 5;
+    private const int GpuDeviceId = 14;
+
+    // IADLXPerformanceMonitoringServices.
+    private const int PerfCurrentGpuMetrics = 18;
+    private const int PerfSupportedGpuMetrics = 21;
+
+    // IADLXGPUMetricsSupport and IADLXGPUMetrics.
+    private const int SupportsGpuPower = 8;
+    private const int SupportsBoardPower = 9;
+    private const int MetricsGpuPower = 9;
+    private const int MetricsBoardPower = 10;
+
+    private static bool _started;
+    private static nint _performance;
+    private static readonly List<(nint Gpu, uint DeviceId)> Discrete = [];
+
+    private readonly nint _gpu;
+    private readonly bool _boardPower;
+
+    private AmdPowerMeter(nint gpu, bool boardPower)
+    {
+        _gpu = gpu;
+        _boardPower = boardPower;
+    }
+
+    public static AmdPowerMeter? Find(GpuAdapter adapter)
+    {
+        if (!Start())
+            return null;
+
+        var matches = Discrete.Where(d => d.DeviceId == adapter.DeviceId).ToList();
+        if (matches.Count != 1)
+            return null;
+
+        var gpu = matches[0].Gpu;
+        nint support;
+        if (Call(_performance, PerfSupportedGpuMetrics, gpu, &support) != 0)
+            return null;
+
+        try
+        {
+            byte board = 0, power = 0;
+            ((delegate* unmanaged<nint, byte*, int>)Slot(support, SupportsBoardPower))(support, &board);
+            ((delegate* unmanaged<nint, byte*, int>)Slot(support, SupportsGpuPower))(support, &power);
+            return board != 0 || power != 0 ? new AmdPowerMeter(gpu, board != 0) : null;
+        }
+        finally
+        {
+            ((delegate* unmanaged<nint, int>)Slot(support, Release))(support);
+        }
+    }
+
+    public override double? Read()
+    {
+        nint metrics;
+        if (Call(_performance, PerfCurrentGpuMetrics, _gpu, &metrics) != 0)
+            return null;
+
+        try
+        {
+            double watts;
+            var slot = _boardPower ? MetricsBoardPower : MetricsGpuPower;
+            return ((delegate* unmanaged<nint, double*, int>)Slot(metrics, slot))(metrics, &watts) == 0 && watts >= 0
+                ? watts
+                : null;
+        }
+        finally
+        {
+            ((delegate* unmanaged<nint, int>)Slot(metrics, Release))(metrics);
+        }
+    }
+
+    /// <summary>Starts ADLX and lists the discrete GPUs, once.</summary>
+    private static bool Start()
+    {
+        if (_started)
+            return _performance != 0;
+
+        _started = true;
+        ulong version;
+        nint system;
+        if (ADLXQueryFullVersion(&version) != 0 || ADLXInitialize(version, &system) != 0)
+            return false;
+
+        nint list;
+        if (((delegate* unmanaged<nint, nint*, int>)Slot(system, SystemGetGpus))(system, &list) != 0)
+            return false;
+
+        try
+        {
+            var count = ((delegate* unmanaged<nint, uint>)Slot(list, ListSize))(list);
+            for (uint i = 0; i < count; i++)
+            {
+                nint gpu;
+                if (((delegate* unmanaged<nint, uint, nint*, int>)Slot(list, ListAtGpu))(list, i, &gpu) != 0)
+                    continue;
+
+                int type;
+                byte* deviceId;
+                if (((delegate* unmanaged<nint, int*, int>)Slot(gpu, GpuType))(gpu, &type) == 0 && type == GpuTypeDiscrete
+                    && ((delegate* unmanaged<nint, byte**, int>)Slot(gpu, GpuDeviceId))(gpu, &deviceId) == 0
+                    && ParseHex(Marshal.PtrToStringUTF8((nint)deviceId)) is { } id)
+                {
+                    Discrete.Add((gpu, id)); // Kept, with its reference, for the app's life.
+                    continue;
+                }
+
+                ((delegate* unmanaged<nint, int>)Slot(gpu, Release))(gpu);
+            }
+        }
+        finally
+        {
+            ((delegate* unmanaged<nint, int>)Slot(list, Release))(list);
+        }
+
+        if (Discrete.Count == 0)
+            return false;
+
+        nint performance;
+        if (((delegate* unmanaged<nint, nint*, int>)Slot(system, SystemGetPerformanceMonitoring))(system, &performance) != 0)
+            return false;
+
+        _performance = performance;
+        return true;
+    }
+
+    /// <summary>"13C0" or "0x13C0".</summary>
+    private static uint? ParseHex(string? text)
+    {
+        if (text is null)
+            return null;
+
+        var digits = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? text[2..] : text;
+        return uint.TryParse(digits, System.Globalization.NumberStyles.HexNumber, null, out var value) ? value : null;
+    }
+
+    private static nint Slot(nint instance, int slot) => (*(nint**)instance)[slot];
+
+    private static int Call(nint instance, int slot, nint gpu, nint* result) =>
+        ((delegate* unmanaged<nint, nint, nint*, int>)Slot(instance, slot))(instance, gpu, result);
+
+    [LibraryImport("amdadlx64.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial int ADLXQueryFullVersion(ulong* version);
+
+    [LibraryImport("amdadlx64.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial int ADLXInitialize(ulong version, nint* system);
 }
